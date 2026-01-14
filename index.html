@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>LoadModelByArea</title>
+  
+  <!-- 添加 favicon 引用 -->
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <link rel="shortcut icon" type="image/x-icon" href="favicon.ico">
+  <link rel="apple-touch-icon" href="favicon.ico">
+  
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Microsoft YaHei', Arial, sans-serif;
+      background: #1a1a1a;
+    }
+    
+    #unity-container {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(135deg, #222 0%, #333 100%);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    
+    #unity-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    
+    /* 加载界面样式 */
+    #unity-loading-bar {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      z-index: 10;
+      width: 90%;
+      max-width: 400px;
+      transition: opacity 0.5s ease;
+    }
+    
+    #unity-logo {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    
+    #unity-logo h2 {
+      color: white;
+      font-size: 24px;
+      margin: 0 0 10px 0;
+      font-weight: 300;
+    }
+    
+    .loading-subtitle {
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 14px;
+      margin-top: 5px;
+    }
+    
+    /* 进度条容器 */
+    .progress-container {
+      width: 100%;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 3px;
+      overflow: hidden;
+      margin: 20px 0;
+    }
+    
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #3498db 0%, #2ecc71 100%);
+      border-radius: 3px;
+      width: 0%;
+      transition: width 0.3s ease;
+    }
+    
+    .progress-text {
+      text-align: center;
+      color: white;
+      font-size: 14px;
+      margin-top: 10px;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+    }
+    
+    /* 提示文字 */
+    .download-hint {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      text-align: center;
+      color: rgba(255, 255, 255, 0.6);
+      font-size: 12px;
+      max-width: 90%;
+      margin: 0 auto;
+      line-height: 1.5;
+      padding: 10px 15px;
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 8px;
+      backdrop-filter: blur(5px);
+      transition: opacity 0.5s ease, transform 0.5s ease;
+      z-index: 5;
+    }
+    
+    .download-hint.hidden {
+      opacity: 0;
+      transform: translateX(-50%) translateY(20px);
+      pointer-events: none;
+    }
+    
+    /* 移动端样式 */
+    .unity-mobile #unity-canvas {
+      width: 100%;
+      height: 100%;
+    }
+    
+    /* 警告横幅 */
+    #unity-warning {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 100;
+      display: none;
+    }
+    
+    .warning-item {
+      padding: 12px;
+      text-align: center;
+      margin: 5px;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+    
+    .warning-error {
+      background: #e74c3c;
+      color: white;
+    }
+    
+    .warning-warning {
+      background: #f39c12;
+      color: black;
+    }
+  </style>
+</head>
+<body>
+  <div id="unity-container" class="unity-desktop">
+    <canvas id="unity-canvas" width=960 height=600></canvas>
+    
+    <div id="unity-loading-bar">
+      <div id="unity-logo">
+        <div class="loading-subtitle">场景加载中...</div>
+      </div>
+      
+      <div class="progress-container">
+        <div class="progress-bar" id="unity-progress-bar"></div>
+      </div>
+      
+      <div class="progress-text" id="unity-progress-text">资源加载中...</div>
+    </div>
+    
+    <!-- 提示文字 -->
+    <div class="download-hint" id="download-hint">
+      加载需要下载约100MB资源，加载时间取决于您的网络状况。后续进入将更加快速，请稍等...
+    </div>
+    
+    <!-- 警告信息 -->
+    <div id="unity-warning"></div>
+  </div>
+
+  <script>
+    // 全局变量
+    var unityGame = null;
+    var isActualLoadingComplete = false;
+    var isAnimationComplete = false;
+    
+    // DOM 元素
+    var container = document.querySelector("#unity-container");
+    var canvas = document.querySelector("#unity-canvas");
+    var loadingBar = document.querySelector("#unity-loading-bar");
+    var progressBar = document.querySelector("#unity-progress-bar");
+    var progressText = document.querySelector("#unity-progress-text");
+    var warningBanner = document.querySelector("#unity-warning");
+    var downloadHint = document.querySelector("#download-hint");
+    
+    // 显示横幅消息
+    function unityShowBanner(msg, type) {
+      if (!warningBanner) return;
+      
+      var div = document.createElement('div');
+      div.className = 'warning-item ' + (type === 'error' ? 'warning-error' : 'warning-warning');
+      div.innerHTML = msg;
+      div.style.opacity = '0';
+      div.style.transform = 'translateY(-20px)';
+      div.style.transition = 'all 0.3s ease';
+      
+      warningBanner.appendChild(div);
+      warningBanner.style.display = 'block';
+      
+      // 动画显示
+      setTimeout(() => {
+        div.style.opacity = '1';
+        div.style.transform = 'translateY(0)';
+      }, 10);
+      
+      // 自动隐藏（错误消息不自动隐藏）
+      if (type !== 'error') {
+        setTimeout(() => {
+          if (div.parentNode) {
+            div.style.opacity = '0';
+            div.style.transform = 'translateY(-20px)';
+            setTimeout(() => {
+              if (div.parentNode) {
+                warningBanner.removeChild(div);
+                if (warningBanner.children.length === 0) {
+                  warningBanner.style.display = 'none';
+                }
+              }
+            }, 300);
+          }
+        }, 5000);
+      }
+    }
+    
+    // 设置画布大小
+    function setCanvasSize() {
+      canvas.style.width = "100%";
+      canvas.style.height = "100%";
+    }
+    
+    // 隐藏下载提示
+    function hideDownloadHint() {
+      if (downloadHint) {
+        downloadHint.classList.add('hidden');
+        // 完全隐藏后移除元素（可选）
+        setTimeout(() => {
+          if (downloadHint.parentNode) {
+            downloadHint.style.display = 'none';
+          }
+        }, 500);
+      }
+    }
+    
+    // 初始化配置
+    var buildUrl = "Build";
+    var config = {
+      dataUrl: buildUrl + "/testaaload.data",
+      frameworkUrl: buildUrl + "/testaaload.framework.js",
+      codeUrl: buildUrl + "/testaaload.wasm",
+      streamingAssetsUrl: "StreamingAssets",
+      companyName: "DefaultCompany",
+      productName: "LoadModelByArea",
+      productVersion: "0.1.0",
+      showBanner: unityShowBanner,
+    };
+    
+    // 移动端适配（只应用样式，不显示提示）
+    if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+      container.className = "unity-mobile";
+      canvas.className = "unity-mobile";
+    }
+    
+    // 窗口大小调整
+    window.addEventListener("resize", setCanvasSize);
+    
+    // 加载 Unity
+    function loadUnity() {
+      var loaderUrl = buildUrl + "/testaaload.loader.js";
+      var script = document.createElement("script");
+      
+      script.src = loaderUrl;
+      script.onload = initializeUnity;
+      script.onerror = function() {
+        unityShowBanner('加载脚本失败，请刷新页面重试', 'error');
+        progressText.textContent = "加载失败";
+      };
+      
+      document.body.appendChild(script);
+    }
+    
+    // 平滑过渡到100%的函数
+    function smoothTransitionTo100(currentPercent) {
+      var startPercent = currentPercent;
+      var startTime = Date.now();
+      var duration = 1500; // 1.5秒过渡时间
+      
+      function animate() {
+        var elapsed = Date.now() - startTime;
+        var progress = Math.min(elapsed / duration, 1);
+        
+        // 使用缓动函数使过渡更自然
+        var easedProgress = easeOutCubic(progress);
+        var newPercent = startPercent + (100 - startPercent) * easedProgress;
+        
+        updateProgressDisplay(newPercent);
+        
+        if (progress < 1) {
+          requestAnimationFrame(animate);
+        } else {
+          isAnimationComplete = true;
+          checkLoadingComplete();
+        }
+      }
+      
+      animate();
+    }
+    
+    // 缓动函数
+    function easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3);
+    }
+    
+    // 更新进度显示
+    function updateProgressDisplay(percent) {
+      progressBar.style.width = percent + "%";
+      // 这里去掉了百分比数字，只显示省略号
+    }
+    
+    // 检查是否所有加载条件都已满足
+    function checkLoadingComplete() {
+      // 只有当实际加载完成且动画也完成时，才隐藏加载界面
+      if (isActualLoadingComplete && isAnimationComplete) {
+        progressText.textContent = "加载完成！";
+        progressBar.style.background = '#2ecc71';
+        
+        setTimeout(() => {
+          // 先隐藏下载提示
+          hideDownloadHint();
+          
+          // 然后隐藏加载界面
+          loadingBar.style.opacity = '0';
+          loadingBar.style.transform = 'translate(-50%, -50%) scale(0.9)';
+          loadingBar.style.transition = 'all 0.5s ease';
+          
+          setTimeout(() => {
+            loadingBar.style.display = 'none';
+          }, 100);
+        }, 100);
+      } else if (isActualLoadingComplete && !isAnimationComplete) {
+        // 如果实际加载已完成但动画未完成，启动动画
+        var currentPercent = parseFloat(progressBar.style.width) || 0;
+        smoothTransitionTo100(currentPercent);
+      }
+    }
+    
+    // 初始化 Unity 实例
+    function initializeUnity() {
+      createUnityInstance(canvas, config, (progress) => {
+        // 实际加载进度（通常到0.65左右就完成了）
+        var actualPercent = Math.round(progress * 100);
+        
+        // 如果实际加载已完成，标记为完成
+        if (actualPercent >= 100) {
+          isActualLoadingComplete = true;
+          checkLoadingComplete();
+          return;
+        }
+        
+        // 显示平滑的进度（从0到100）
+        var displayPercent = Math.min(actualPercent * 1.5, 100); // 调整系数使进度更平滑
+        updateProgressDisplay(displayPercent);
+        
+        // 如果实际加载接近完成（如65%），但显示进度还未到100%，继续动画
+        if (actualPercent >= 65 && displayPercent < 100) {
+          // 平滑过渡到100%
+          smoothTransitionTo100(displayPercent);
+        }
+      }).then((unityInstance) => {
+        unityGame = unityInstance;
+        
+        // Unity实例创建完成，标记实际加载完成
+        isActualLoadingComplete = true;
+        checkLoadingComplete();
+        
+      }).catch((error) => {
+        console.error('Unity 初始化失败:', error);
+        var errorMsg = '游戏加载失败: ' + (error.message || '未知错误');
+        unityShowBanner(errorMsg, 'error');
+        progressText.textContent = "加载失败";
+        progressBar.style.background = '#e74c3c';
+      });
+    }
+    
+    // 页面加载完成后启动
+    window.addEventListener('load', function() {
+      setCanvasSize();
+      loadUnity();
+    });
+    
+    // 退出函数
+    function callJSQuit() {
+      if (window.EappUntil) {
+        EappUntil.ClosePage();
+      } else if (unityGame) {
+        unityGame.Quit();
+      }
+    }
+  </script>
+</body>
+</html>
